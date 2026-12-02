@@ -429,7 +429,7 @@ final class SwiftSnmpKitTests: XCTestCase {
         let privPassword = "privpassword"
         let authenticationType = SnmpV3Authentication.sha1
         let privParameters = "000000000000007e".hexstream!
-        let localizedKey = [UInt8](SnmpV3Message.passwordToSha1Key(password: privPassword, engineId: engineId)[0..<16])
+        let localizedKey = [UInt8](try SnmpV3Message.passwordToKey(password: privPassword, engineId: engineId, authentication: .sha1)[0..<16])
         let privInitializationVector = engineBoots.bigEndianData + engineTime.bigEndianData + privParameters
         let aes = try AES(key: localizedKey, blockMode: CFB(iv: [UInt8](privInitializationVector)), padding: .noPadding)
         let msgUInt = try aes.decrypt([UInt8](encryptedContents))
@@ -446,7 +446,7 @@ final class SwiftSnmpKitTests: XCTestCase {
         let privPassword = "privpassword"
         let authenticationType = SnmpV3Authentication.sha1
         let privParameters = "0000000000000087".hexstream!
-        let localizedKey = [UInt8](SnmpV3Message.passwordToSha1Key(password: privPassword, engineId: engineId)[0..<16])
+        let localizedKey = [UInt8](try SnmpV3Message.passwordToKey(password: privPassword, engineId: engineId, authentication: .sha1)[0..<16])
         let privInitializationVector = engineBoots.bigEndianData + engineTime.bigEndianData + privParameters
         let aes = try AES(key: localizedKey, blockMode: CFB(iv: [UInt8](privInitializationVector)),padding: .noPadding)
         let msgUInt = try aes.decrypt([UInt8](encryptedContents))

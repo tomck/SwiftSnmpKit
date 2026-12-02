@@ -15,6 +15,8 @@ public enum SnmpError: Error, LocalizedError {
     case invalidAddress
     case noResponse
     case snmpResponseError
+    /// An SNMPv3 password is shorter than the 8 octets RFC 3414 requires.
+    case passwordTooShort
     
     // report error types see https://oidref.com/1.3.6.1.6.3.15.1.1
     case snmpUnknownSecurityLevel
@@ -43,6 +45,8 @@ public enum SnmpError: Error, LocalizedError {
             return "SnmpNoResponseError"
         case .snmpResponseError:
             return "SnmpResponseError"
+        case .passwordTooShort:
+            return "SnmpPasswordTooShort"
         case .snmpUnknownSecurityLevel:
             return "SnmpReportUnknownSecurityLevel"
         case .snmpNotInTimeWindow:

@@ -131,14 +131,14 @@ class SnmpV3Tests: XCTestCase {
         let password = "authkey1auth"
         let expectedResult = "0465a70fff9c27e0e5795837".hexstream!
         let engineId = "80000009034c710c19e30d".hexstream!
-        let actualResult = SnmpV3Message.md5Parameters(messageData: snmpData, password: password, engineId: engineId)
+        let actualResult = try SnmpV3Message.authenticationParameters(messageData: snmpData, password: password, engineId: engineId, authentication: .md5)
         XCTAssert(expectedResult == actualResult)
     }
     
     func testPasswordToKeyMD5() throws {
         // from https://datatracker.ietf.org/doc/html/rfc3414#page-81 A.3.1
         let password = "maplesyrup"
-        let key = SnmpV3Message.passwordToMd5Key(password: password, engineId: Data([0,0,0,0,0,0,0,0,0,0,0,2]))
+        let key = try SnmpV3Message.passwordToKey(password: password, engineId: Data([0,0,0,0,0,0,0,0,0,0,0,2]), authentication: .md5)
         XCTAssert(key == Data([0x52,0x6f,0x5e,0xed,0x9f,0xcc,0xe2,0x6f,0x89,0x64,0xc2,0x93,0x07,0x87,0xd8,0x2b]))
         //This is the non-localized result
         //XCTAssert(key == Data([0x9f,0xaf,0x32,0x83,0x88,0x4e,0x92,0x83,0x4e,0xbc,0x98,0x47,0xd8,0xed,0xd9,0x63]))
@@ -147,7 +147,7 @@ class SnmpV3Tests: XCTestCase {
     func testPasswordToKeySha1() throws {
         // from https://datatracker.ietf.org/doc/html/rfc3414#page-81 A.3.1
         let password = "maplesyrup"
-        let key = SnmpV3Message.passwordToSha1Key(password: password, engineId: Data([0,0,0,0,0,0,0,0,0,0,0,2]))
+        let key = try SnmpV3Message.passwordToKey(password: password, engineId: Data([0,0,0,0,0,0,0,0,0,0,0,2]), authentication: .sha1)
         XCTAssert(key == Data([0x66,0x95,0xfe,0xbc,0x92,0x88,0xe3,0x62,0x82,0x23,0x5f,0xc7,0x15,0x1f,0x12,0x84,0x97,0xb3,0x8f,0x3f]))
         //This is the non-localized result
         //XCTAssert(key == Data([0x9f,0xaf,0x32,0x83,0x88,0x4e,0x92,0x83,0x4e,0xbc,0x98,0x47,0xd8,0xed,0xd9,0x63]))
@@ -207,7 +207,7 @@ class SnmpV3Tests: XCTestCase {
         message.maxSize = 65507
         message.snmpPdu.requestId = 1031539336
         let asn = message.asnBlankAuth
-        let authentication = SnmpV3Message.sha1Parameters(messageData: asn.asnData, password: password, engineId: engineId.hexstream!)
+        let authentication = try SnmpV3Message.authenticationParameters(messageData: asn.asnData, password: password, engineId: engineId.hexstream!, authentication: .sha1)
         print(asn)
         print(message)
         XCTAssert(authentication == Data([0x61,0x07,0x81,0x91,0x8e,0x18,0xec,0x89,0xab,0x1c,0x74,0xa0]))
