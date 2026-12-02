@@ -229,8 +229,11 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
     ///   - oid: SNMP OID in string format
     ///   - tempAuthenticationType: SNMPv3 authentication type
     ///   - tempPassword: SNMPv3 password if needed, or nil
+    ///   - privPassword: SNMPv3 privacy password; setting it turns on encryption
+    ///   - privacy: SNMPv3 privacy protocol used with privPassword. Defaults to AES-128.
+    ///     For AES-192/256, pick the key-extension variant the agent uses (see `SnmpV3Privacy`).
     /// - Returns: Result(SnmpVariableBinding or SnmpError)
-    public func send(host: String, userName: String, pduType: SnmpPduType, oid: String, authenticationType: SnmpV3Authentication = .noAuth, authPassword: String? = nil, privPassword: String? = nil) async -> Result<SnmpVariableBinding,Error> {
+    public func send(host: String, userName: String, pduType: SnmpPduType, oid: String, authenticationType: SnmpV3Authentication = .noAuth, authPassword: String? = nil, privPassword: String? = nil, privacy: SnmpV3Privacy = .aes128) async -> Result<SnmpVariableBinding,Error> {
         guard pduType == .getRequest || pduType == .getNextRequest else {
             return .failure(SnmpError.unsupportedType)
         }
@@ -238,17 +241,17 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
             return .failure(SnmpError.invalidOid)
         }
         // attempt #1 (may get engineId)
-        let result1 = await self.sendV3(host: host, userName: userName, pduType: pduType, oid: oid, authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword)
+        let result1 = await self.sendV3(host: host, userName: userName, pduType: pduType, oid: oid, authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword, privacy: privacy)
         guard case let .failure(_) = result1 else {
             return result1
         }
         // attempt #2 (may update time interval)
-        let result2 = await self.sendV3(host: host, userName: userName, pduType: pduType, oid: oid, authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword)
+        let result2 = await self.sendV3(host: host, userName: userName, pduType: pduType, oid: oid, authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword, privacy: privacy)
         guard case let .failure(_) = result2 else {
             return result2
         }
         // attempt #3 (last chance!)
-        let result3 = await self.sendV3(host: host, userName: userName, pduType: pduType, oid: oid, authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword)
+        let result3 = await self.sendV3(host: host, userName: userName, pduType: pduType, oid: oid, authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword, privacy: privacy)
         return result3
     }
     
@@ -259,8 +262,9 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
     ///   - community: SNMPv2c community in String format
     ///   - oid: SnmpOid to be requested
     ///   - privacyPassword: Setting this turns on AES encryption
+    ///   - privacy: AES variant used with the privacy password
     /// - Returns: Result(SnmpVariableBinding or SnmpError)
-    internal func sendV3(host: String, userName tempUserName: String, pduType: SnmpPduType, oid: SnmpOid, authenticationType tempAuthenticationType: SnmpV3Authentication = .noAuth, authPassword tempAuthPassword: String? = nil, privPassword tempPrivPassword: String? = nil) async -> Result<SnmpVariableBinding,Error> {
+    internal func sendV3(host: String, userName tempUserName: String, pduType: SnmpPduType, oid: SnmpOid, authenticationType tempAuthenticationType: SnmpV3Authentication = .noAuth, authPassword tempAuthPassword: String? = nil, privPassword tempPrivPassword: String? = nil, privacy: SnmpV3Privacy = .aes128) async -> Result<SnmpVariableBinding,Error> {
         // At this time we only support SNMP get and getNext
         guard pduType == .getRequest || pduType == .getNextRequest else {
             return .failure(SnmpError.unsupportedType)
@@ -298,7 +302,7 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
         let dateInterval = DateInterval(start: bootDate, end: Date())
         let engineTime = Int(dateInterval.duration)
         
-        guard var snmpMessage = SnmpV3Message(engineId: engineId, userName: userName, type: pduType, variableBindings: [variableBinding], authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword, engineBoots: engineBoots, engineTime: engineTime) else {
+        guard var snmpMessage = SnmpV3Message(engineId: engineId, userName: userName, type: pduType, variableBindings: [variableBinding], authenticationType: authenticationType, authPassword: authPassword, privPassword: privPassword, privacy: privacy, engineBoots: engineBoots, engineTime: engineTime) else {
             return .failure(SnmpError.unexpectedSnmpPdu)
         }
 

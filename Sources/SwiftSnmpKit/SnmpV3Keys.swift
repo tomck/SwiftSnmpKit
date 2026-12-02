@@ -124,3 +124,38 @@ extension SnmpV3Message {
         return mac
     }
 }
+
+extension SnmpV3Message {
+    /// The AES key for `privacy`: the privacy password localized with the authentication
+    /// hash, extended if it is shorter than the AES key, then cut to the AES key length.
+    ///
+    /// Matches net-snmp 5.9.3 `netsnmp_extend_kul` (snmplib/keytools.c).
+    internal static func privacyKey(password: String, engineId: Data, authentication: SnmpV3Authentication, privacy: SnmpV3Privacy) throws -> [UInt8] {
+        let localized = try passwordToKey(password: password, engineId: engineId, authentication: authentication)
+        let extended = try extendKey(localized, to: privacy.keyLength, engineId: engineId, authentication: authentication, privacy: privacy)
+        return [UInt8](extended.prefix(privacy.keyLength))
+    }
+
+    /// Lengthens a localized key to at least `length` bytes.
+    internal static func extendKey(_ localizedKey: Data, to length: Int, engineId: Data, authentication: SnmpV3Authentication, privacy: SnmpV3Privacy) throws -> Data {
+        var key = localizedKey
+        while key.count < length {
+            switch privacy {
+            case .aes128:
+                // RFC 3826 needs 16 bytes, which every supported hash provides.
+                throw SnmpError.badLength
+            case .aes192Blumenthal, .aes256Blumenthal:
+                // draft-blumenthal-aes-usm-04 section 3.1.2.1: Kul = Kul || Hnnn(Kul),
+                // hashing the whole key built so far (net-snmp _kul_extend_blumenthal).
+                guard let more = authentication.digest(key) else { throw SnmpError.unsupportedType }
+                key.append(more)
+            case .aes192Reeder, .aes256Reeder:
+                // Reeder / Cisco (draft-reeder-snmpv3-usm-3desede section 2.1): run the key
+                // built so far through password-to-key and localization as if it were a
+                // password, and append the result (net-snmp _kul_extend_reeder).
+                key.append(try passwordToKey(passwordData: key, engineId: engineId, authentication: authentication))
+            }
+        }
+        return key
+    }
+}

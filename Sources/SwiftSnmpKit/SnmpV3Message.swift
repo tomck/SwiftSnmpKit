@@ -27,8 +27,10 @@ public struct SnmpV3Message: CustomDebugStringConvertible {
     internal var privParameters: Data
     ///  Localized authentication key, computed once in init (nil without authentication)
     internal private(set) var authKey: Data?
-    ///  The computed SNMPv3 privacy key (AES-128: first 16 bytes of the priv password
-    ///  localized with the authentication hash), computed once in init. Nil without privacy.
+    ///  SNMPv3 privacy protocol, used when privPassword is set
+    internal var privacy: SnmpV3Privacy = .aes128
+    ///  The AES key for `privacy` (the priv password localized with the authentication
+    ///  hash, extended if needed), computed once in init. Nil without privacy.
     internal private(set) var privKey: [UInt8]?
     /// see https://www.ietf.org/rfc/rfc3826.txt section 3.1.2.1
     internal var privInitializationVector: Data {
@@ -110,9 +112,10 @@ public struct SnmpV3Message: CustomDebugStringConvertible {
     ///   - authenticationType: SNMP authentication type
     ///   - authPassword: SNMP authentication password in String format, or nil if disabled
     ///   - privPassword: SNMP privacy password in String format, or nil if disabled
+    ///   - privacy: SNMP privacy protocol, used when privPassword is set
     ///   - engineBoots: SNMP agent EngineBoots
     ///   - engineTime: SNMP agent Engine boot time in seconds
-    internal init?(engineId: String, userName: String, type: SnmpPduType, variableBindings: [SnmpVariableBinding], authenticationType: SnmpV3Authentication = .noAuth, authPassword: String? = nil, privPassword: String? = nil, engineBoots: Int, engineTime: Int) {
+    internal init?(engineId: String, userName: String, type: SnmpPduType, variableBindings: [SnmpVariableBinding], authenticationType: SnmpV3Authentication = .noAuth, authPassword: String? = nil, privPassword: String? = nil, privacy: SnmpV3Privacy = .aes128, engineBoots: Int, engineTime: Int) {
         let messageId = Int32.random(in: 0...Int32.max)
         self.messageId = messageId
         self.authenticationType = authenticationType
@@ -134,6 +137,7 @@ public struct SnmpV3Message: CustomDebugStringConvertible {
             return nil
         }
         self.privPassword = privPassword
+        self.privacy = privacy
         if privPassword != nil && authenticationType == .noAuth {
             SnmpError.log("SNMP privacy mode requires authentication")
             return nil
@@ -160,8 +164,7 @@ public struct SnmpV3Message: CustomDebugStringConvertible {
                 self.authKey = try SnmpV3Message.passwordToKey(password: authPassword, engineId: engineIdData, authentication: authenticationType)
             }
             if let privPassword = privPassword {
-                let localized = try SnmpV3Message.passwordToKey(password: privPassword, engineId: engineIdData, authentication: authenticationType)
-                self.privKey = [UInt8](localized.prefix(16))
+                self.privKey = try SnmpV3Message.privacyKey(password: privPassword, engineId: engineIdData, authentication: authenticationType, privacy: privacy)
             }
         } catch SnmpError.passwordTooShort {
             SnmpError.log("SNMPv3 passwords must be at least \(SnmpV3Message.minimumPasswordLength) octets")
