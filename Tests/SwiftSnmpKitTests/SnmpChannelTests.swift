@@ -21,15 +21,17 @@ class SnmpChannelTests: XCTestCase {
         XCTAssertFalse(isRecoverableTransportError(IOError(errnoCode: EBADF, reason: "test")))
     }
 
-    /// An ICMP error about one agent must not close the shared socket.
-    func testRecoverableReadErrorKeepsChannelOpen() throws {
-        let channel = EmbeddedChannel(handler: SnmpReceiver())
-        // An EmbeddedChannel is not active until connected, so connect it first.
-        try channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 9)).wait()
-        XCTAssertTrue(channel.isActive, "precondition: channel should be active before the error")
-        channel.pipeline.fireErrorCaught(IOError(errnoCode: ECONNREFUSED, reason: "test"))
-        XCTAssertTrue(channel.isActive)
-        _ = try channel.finish()
+    /// An ICMP error about one agent must not close the shared socket, whichever errno it is.
+    func testEveryRecoverableReadErrorKeepsChannelOpen() throws {
+        for code in [ECONNREFUSED, EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ENETDOWN, ECONNRESET] {
+            let channel = EmbeddedChannel(handler: SnmpReceiver())
+            // An EmbeddedChannel is not active until connected, so connect it first.
+            try channel.connect(to: SocketAddress(ipAddress: "127.0.0.1", port: 9)).wait()
+            XCTAssertTrue(channel.isActive, "precondition: active before errno \(code)")
+            channel.pipeline.fireErrorCaught(IOError(errnoCode: code, reason: "test"))
+            XCTAssertTrue(channel.isActive, "errno \(code) closed the channel")
+            _ = try channel.finish()
+        }
     }
 
     /// Any other read error still closes the channel, so the next request rebinds it.
