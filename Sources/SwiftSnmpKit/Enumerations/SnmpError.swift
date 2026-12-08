@@ -17,6 +17,8 @@ public enum SnmpError: Error, LocalizedError {
     case snmpResponseError
     /// An SNMPv3 password is shorter than the 8 octets RFC 3414 requires.
     case passwordTooShort
+    /// The local UDP socket could not send or receive. The agent may still be fine; the error is about this device.
+    case transportFailed(underlying: Error)
     
     // report error types see https://oidref.com/1.3.6.1.6.3.15.1.1
     case snmpUnknownSecurityLevel
@@ -47,6 +49,8 @@ public enum SnmpError: Error, LocalizedError {
             return "SnmpResponseError"
         case .passwordTooShort:
             return "SnmpPasswordTooShort"
+        case .transportFailed(let underlying):
+            return "SnmpTransportFailed: \(underlying.localizedDescription)"
         case .snmpUnknownSecurityLevel:
             return "SnmpReportUnknownSecurityLevel"
         case .snmpNotInTimeWindow:
@@ -76,5 +80,13 @@ public enum SnmpError: Error, LocalizedError {
                 file: String = #file,
                 line: Int = #line) {
             print("Error: \(file):\(function) line \(line): \(message)")
+    }
+}
+
+extension SnmpError: Equatable {
+    /// Errors are equal when they describe the same failure. Adding `transportFailed(underlying:)`
+    /// removed the compiler-synthesized conformance, so this keeps `==` working for existing callers and tests.
+    public static func == (lhs: SnmpError, rhs: SnmpError) -> Bool {
+        lhs.errorDescription == rhs.errorDescription
     }
 }

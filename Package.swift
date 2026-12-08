@@ -33,6 +33,6 @@ let package = Package(
             ]),
         .testTarget(
             name: "SwiftSnmpKitTests",
-            dependencies: ["SwiftSnmpKit"]),
+            dependencies: ["SwiftSnmpKit", .product(name: "NIOEmbedded", package: "swift-nio")]),
     ]
 )

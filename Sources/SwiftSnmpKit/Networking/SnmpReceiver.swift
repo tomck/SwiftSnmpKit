@@ -52,6 +52,24 @@ class SnmpReceiver: ChannelInboundHandler {
 
     public func errorCaught(context: ChannelHandlerContext, error: Error) {
         SnmpError.log("error : \(error)")
+        // An ICMP error about one agent (for example, host unreachable) arrives on the shared socket.
+        // Closing the socket would fail requests to every other agent, so keep it open.
+        if isRecoverableTransportError(error) {
+            return
+        }
         context.close(promise: nil)
+    }
+}
+
+/// True for errors that describe one destination, not the local socket, so the channel can stay open.
+internal func isRecoverableTransportError(_ error: Error) -> Bool {
+    guard let ioError = error as? IOError else {
+        return false
+    }
+    switch ioError.errnoCode {
+    case ECONNREFUSED, EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ENETDOWN, ECONNRESET:
+        return true
+    default:
+        return false
     }
 }

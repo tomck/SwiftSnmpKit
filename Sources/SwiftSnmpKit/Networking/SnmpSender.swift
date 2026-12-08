@@ -22,7 +22,9 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
     /// It is automatically started up by any application that incorporates SnmpKit
     public static let shared: SnmpSender? = try? SnmpSender()
     private let group: MultiThreadedEventLoopGroup
-    private let channel: Channel
+    /// The shared UDP channel. Nil until first use, and rebuilt by `activeChannel()` after it closes.
+    private var channel: Channel?
+    private let channelLock = NSLock()
     
     /// Set this to true to print verbose debugging messages
     /// See SnmpError.debug()
@@ -66,19 +68,49 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
     internal var snmpHostToEngineId: [String:String] = [:]
     
     private init() throws {
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        self.group = group
+        // The UDP channel is bound on first use, not here. See activeChannel().
+        self.group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+    }
+
+    /// Returns an open channel, binding a new one if there is none or the old one has closed.
+    /// Each request calls this, so one unreachable agent cannot take down SNMP for the others.
+    internal func activeChannel() throws -> Channel {
+        channelLock.lock()
+        defer { channelLock.unlock() }
+        if let current = channel, current.isActive {
+            return current
+        }
         let bootstrap = DatagramBootstrap(group: group).channelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .channelInitializer { channel in
                 SnmpError.debug("adding handler")
                 return channel.pipeline.addHandler(SnmpReceiver())
             }
-        let channel = try bootstrap.bind(host: "0.0.0.0", port: 0).wait()
-        /*bootstrap.channelInitializer { channel in
-            channel.pipeline.addHandler(SnmpReceiver())
-        }*/
-        self.channel = channel
+        let newChannel = try bootstrap.bind(host: "0.0.0.0", port: 0).wait()
+        channel = newChannel
+        return newChannel
     }
+
+    /// Closes the shared UDP channel. The next request binds a new one.
+    /// Requests waiting on the old channel end with SnmpError.noResponse when their timeout fires.
+    public func reset() {
+        channelLock.lock()
+        let old = channel
+        channel = nil
+        channelLock.unlock()
+        old?.close(promise: nil)
+    }
+
+    /// Called after a failed write. Closes the channel only if the error means it is no longer usable.
+    internal func handleWriteFailure(_ failed: Channel, error: Error) {
+        guard !isRecoverableTransportError(error) else { return }
+        channelLock.lock()
+        if let current = channel, current === failed {
+            channel = nil
+        }
+        channelLock.unlock()
+        failed.close(promise: nil)
+    }
+
     /// After sending a message this internal function triggers a timeout
     /// - Parameters:
     ///   - message: SNMPv2 message that was sent
@@ -247,12 +279,19 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
             return .failure(SnmpError.invalidAddress)
         }
         let data = snmpMessage.asnData
+        let channel: Channel
+        do {
+            channel = try activeChannel()
+        } catch (let error) {
+            return .failure(SnmpError.transportFailed(underlying: error))
+        }
         let buffer = channel.allocator.buffer(bytes: data)
         let envelope = AddressedEnvelope(remoteAddress: remoteAddress, data: buffer)
         do {
             let _ = try await channel.writeAndFlush(envelope)
         } catch (let error) {
-            return .failure(error)
+            handleWriteFailure(channel, error: error)
+            return .failure(SnmpError.transportFailed(underlying: error))
         }
         let result: Result<[SnmpVariableBinding], Error> = await withCheckedContinuation { continuation in
             SnmpError.debug("adding snmpRequests \(snmpMessage.requestId)")
@@ -297,12 +336,19 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
             return .failure(SnmpError.invalidAddress)
         }
         let data = snmpMessage.asnData
+        let channel: Channel
+        do {
+            channel = try activeChannel()
+        } catch (let error) {
+            return .failure(SnmpError.transportFailed(underlying: error))
+        }
         let buffer = channel.allocator.buffer(bytes: data)
         let envelope = AddressedEnvelope(remoteAddress: remoteAddress, data: buffer)
         do {
             let _ = try await channel.writeAndFlush(envelope)
         } catch (let error) {
-            return .failure(error)
+            handleWriteFailure(channel, error: error)
+            return .failure(SnmpError.transportFailed(underlying: error))
         }
         return await withCheckedContinuation { continuation in
             //snmpRequests[snmpMessage.requestId] = continuation.resume(with:)
@@ -424,13 +470,20 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
         }
 
         let data = snmpMessage.asnData
+        let channel: Channel
+        do {
+            channel = try activeChannel()
+        } catch (let error) {
+            return .failure(SnmpError.transportFailed(underlying: error))
+        }
         let buffer = channel.allocator.buffer(bytes: data)
         let envelope = AddressedEnvelope(remoteAddress: remoteAddress, data: buffer)
         do {
             let _ = try await channel.writeAndFlush(envelope)
             self.snmpRequestToHost[snmpMessage.messageId] = host
         } catch (let error) {
-            return .failure(error)
+            handleWriteFailure(channel, error: error)
+            return .failure(SnmpError.transportFailed(underlying: error))
         }
         return await withCheckedContinuation { continuation in
             SnmpError.debug("adding snmpRequests \(snmpMessage.messageId)")
@@ -442,6 +495,7 @@ public class SnmpSender/*: ChannelInboundHandler*/ {
         guard let shared = SnmpSender.shared else {
             throw SnmpError.otherError
         }
+        let channel = try activeChannel()
         let buffer = channel.allocator.buffer(bytes: data)
         
         guard let remoteAddress = try? SocketAddress(ipAddress: host, port: port) else {
